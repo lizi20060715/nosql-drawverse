@@ -74,11 +74,31 @@ def verify_pw(pw, salt, h):
     _, test = hash_pw(pw, salt)
     return test == h
 
-# ── 文件工具 ──
+# ── 文件工具（带 Pillow 压缩，防止 base64 过大） ──
+from PIL import Image
+import io
+
+def compress_image(f, max_size=800, quality=85):
+    if f is None: return ""
+    img = Image.open(f)
+    if img.mode in ('RGBA','P'):
+        img = img.convert('RGB')
+    w, h = img.size
+    if max(w, h) > max_size:
+        ratio = max_size / max(w, h)
+        img = img.resize((int(w*ratio), int(h*ratio)), Image.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, format='JPEG', quality=quality, optimize=True)
+    buf.seek(0)
+    b64 = base64.b64encode(buf.read()).decode()
+    return f"data:image/jpeg;base64,{b64}"
+
 def file_to_b64(f):
     if f is None: return ""
-    b64 = base64.b64encode(f.read()).decode()
-    return f"data:{f.type};base64,{b64}"
+    try: return compress_image(f)
+    except:
+        b64 = base64.b64encode(f.read()).decode()
+        return f"data:{f.type};base64,{b64}"
 
 def now(): return datetime.utcnow().strftime("%m-%d %H:%M")
 
@@ -250,26 +270,94 @@ with tabs[0]:
     st.markdown("### 🎨 画师展厅")
     
     if role == "画师":
-        with st.expander("🪪 我要入驻 / 更新主页", expanded=False):
+        me_art_doc = db['artists'].find_one({"user_id": uid}) if is_real_db else None
+        
+        with st.expander("🪪 我要入驻 / 更新资料", expanded=(not me_art_doc)):
             with st.form("join"):
                 c1, c2 = st.columns(2)
-                with c1: j_name = st.text_input("艺名 *", value=nick)
-                with c2: j_tags = st.multiselect("擅长风格 *", ["赛璐璐","厚涂","日系","古风","同人","兽设","Q版","萌宠","写实","Vocaloid"], default=["赛璐璐"])
-                j_intro = st.text_area("个人简介 / 画风经历")
-                j_biz = st.multiselect("服务业务", ["头像","立绘","插画","表情包","条漫","封面","同人志","委托"])
-                j_port = st.file_uploader("🖼️ 代表作品（可多选）", type=["png","jpg","jpeg"], accept_multiple_files=True, key="jport")
-                if st.form_submit_button("🎉 发布主页"):
+                with c1:
+                    default_name = me_art_doc.get("name", nick) if me_art_doc else nick
+                    j_name = st.text_input("艺名 *", value=default_name)
+                with c2:
+                    default_tags = me_art_doc.get("tags", ["赛璐璐"]) if me_art_doc else ["赛璐璐"]
+                    j_tags = st.multiselect("擅长风格 *", ["赛璐璐","厚涂","日系","古风","同人","兽设","Q版","萌宠","写实","Vocaloid"], default=default_tags)
+                default_intro = me_art_doc.get("intro", "") if me_art_doc else ""
+                j_intro = st.text_area("个人简介 / 画风经历", value=default_intro)
+                default_biz = me_art_doc.get("business", []) if me_art_doc else []
+                j_biz = st.multiselect("服务业务", ["头像","立绘","插画","表情包","条漫","封面","同人志","委托"], default=default_biz)
+                st.caption("💡 作品上传请到下面「🖼️ 我的作品管理」单独操作")
+                if st.form_submit_button("🎉 保存主页资料"):
                     if not j_name or not j_tags: st.error("艺名和风格必填"); st.stop()
-                    portfolio = [{"name":f.name,"likes":0,"src":file_to_b64(f)} for f in (j_port or [])]
-                    if not portfolio: portfolio = [{"name":"代表作品1","likes":0,"src":""}]
-                    doc = {"name":j_name,"user_id":uid,"nickname":nick,"tags":j_tags,"intro":j_intro,"business":j_biz,"portfolio":portfolio,"joined_at":now()}
-                    if avatar: doc["avatar"] = avatar
+                    doc = {"name":j_name,"user_id":uid,"nickname":nick,"tags":j_tags,"intro":j_intro,"business":j_biz,"avatar":avatar,"joined_at":now()}
+                    if me_art_doc and me_art_doc.get("portfolio"):
+                        doc["portfolio"] = me_art_doc["portfolio"]
+                    else:
+                        doc["portfolio"] = []
                     if is_real_db:
-                        ex = db['artists'].find_one({"user_id": uid})
-                        if ex: db['artists'].update_one({"_id":ex["_id"]}, {"$set":doc})
+                        if me_art_doc: db['artists'].update_one({"_id":me_art_doc["_id"]}, {"$set":doc})
                         else: doc["_id"]="A_"+uid; db['artists'].insert_one(doc)
                     bump_hot(j_name, 10)
-                    st.success(f"🎉 {j_name} 入驻成功！"); st.rerun()
+                    st.success(f"🎉 {j_name} 主页资料已保存！"); st.rerun()
+        
+        if me_art_doc or is_real_db:
+            st.markdown("---")
+            st.markdown("#### 🖼️ 我的作品管理（上传后所有人可见）")
+            
+            up_col, info_col = st.columns([2, 1])
+            with up_col:
+                new_works = st.file_uploader(
+                    "📤 上传新作品（可多选，自动压缩到 800px / JPEG85）",
+                    type=["png","jpg","jpeg","webp"],
+                    accept_multiple_files=True,
+                    key="upload_new_works"
+                )
+                if new_works:
+                    col1, col2 = st.columns([1, 1])
+                    with col1:
+                        if st.button(f"✅ 确认上传 {len(new_works)} 张作品", type="primary", key="confirm_upload"):
+                            added = 0
+                            for f in new_works:
+                                try:
+                                    src = file_to_b64(f)
+                                    if src:
+                                        work_item = {"name": f.name, "likes": 0, "src": src, "uploaded_at": now()}
+                                        if is_real_db and me_art_doc:
+                                            db['artists'].update_one({"_id": me_art_doc["_id"]}, {"$push": {"portfolio": work_item}})
+                                        added += 1
+                                except Exception as e:
+                                    st.error(f"上传 {f.name} 失败: {e}")
+                            if added > 0:
+                                bump_hot(nick, added * 3)
+                                st.success(f"✅ 成功上传 {added} 张作品！刷新页面即可看到~")
+                                st.rerun()
+                    with col2:
+                        st.caption("预览：")
+                        prevs = st.columns(min(4, len(new_works)))
+                        for idx, f in enumerate(new_works):
+                            with prevs[idx % len(prevs)]:
+                                try:
+                                    st.image(f, caption=f.name, use_container_width=True)
+                                except: pass
+            
+            cur_port = (me_art_doc.get("portfolio", []) if me_art_doc else []) or []
+            works_with_img = [(i, p) for i, p in enumerate(cur_port) if p.get("src")]
+            with info_col:
+                st.metric("📚 已上传作品", len(works_with_img))
+                st.metric("👍 总点赞", sum(p.get("likes",0) for _,p in works_with_img))
+            
+            if works_with_img:
+                st.markdown("##### 📂 我已上传的作品")
+                cols = st.columns(min(4, len(works_with_img)))
+                for idx, (orig_idx, p) in enumerate(works_with_img):
+                    with cols[idx % len(cols)]:
+                        st.markdown(f'<img src="{p["src"]}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;box-shadow:0 2px 6px rgba(0,0,0,0.1);">', unsafe_allow_html=True)
+                        st.caption(f"👍 {p.get('likes',0)} · {p.get('name','')}")
+                        if st.button(f"🗑️ 删除", key=f"del_w_{orig_idx}"):
+                            if is_real_db and me_art_doc:
+                                db['artists'].update_one({"_id": me_art_doc["_id"]}, {"$pull": {"portfolio": {"src": p["src"]}}})
+                            st.success("已删除"); st.rerun()
+            else:
+                st.info("👆 还没上传过作品，用上面的文件选择器选几张，点「确认上传」吧！")
     
     artists = list(db['artists'].find({})) if is_real_db else []
     if not artists: st.info("暂无画师，切「画师」身份入驻吧！")
@@ -310,17 +398,49 @@ with tabs[1]:
     
     if role == "雇主":
         with st.expander("📣 发布新征集 / 补充资料", expanded=False):
+            refs_cache = st.session_state.setdefault("post_refs_cache", [])
+            
+            ref_files = st.file_uploader(
+                "🖼️ 先选参考图/角色图/风格示例（可多选）",
+                type=["png","jpg","jpeg","webp"],
+                accept_multiple_files=True,
+                key="new_post_refs"
+            )
+            if ref_files and st.button("➕ 确认参考图（加入缓存）", key="add_refs"):
+                for f in ref_files:
+                    try:
+                        src = file_to_b64(f)
+                        if src and src not in refs_cache:
+                            refs_cache.append(src)
+                    except: pass
+                st.session_state["post_refs_cache"] = refs_cache
+                st.success(f"✅ 已添加 {len(refs_cache)} 张参考图到缓存"); st.rerun()
+            
+            if refs_cache:
+                st.markdown(f"**📎 已选参考图 ({len(refs_cache)} 张)**")
+                rc = st.columns(min(4, len(refs_cache)))
+                for i, src in enumerate(refs_cache):
+                    with rc[i % len(rc)]:
+                        st.markdown(f'<img src="{src}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px;">', unsafe_allow_html=True)
+                        if st.button("❌ 移除", key=f"rm_ref_{i}"):
+                            refs_cache.pop(i)
+                            st.session_state["post_refs_cache"] = refs_cache
+                            st.rerun()
+                if st.button("🗑️ 清空所有参考图", key="clear_refs"):
+                    st.session_state["post_refs_cache"] = []
+                    st.rerun()
+            
             with st.form("post"):
                 c1, c2 = st.columns(2)
                 with c1: c_title = st.text_input("征集标题 *", placeholder="例：约我家猫的Q版头像")
                 with c2: c_budget = st.number_input("预算(元) *", min_value=50, max_value=50000, value=500, step=100)
                 c_req = st.text_area("详细要求 *", placeholder="画风/尺寸/用途/截止...")
                 c_tags = st.multiselect("偏好风格", ["赛璐璐","厚涂","日系","古风","Q版","写实"])
-                c_refs = st.file_uploader("🖼️ 参考图/角色图/风格示例（可多选）", type=["png","jpg","jpeg"], accept_multiple_files=True, key="crefs")
                 c_contact = st.text_input("联系方式", placeholder="VX/QQ/邮箱")
+                st.caption(f"📎 参考图: {len(refs_cache)} 张（在上面选好再发布）")
                 if st.form_submit_button("🚀 立即发布"):
                     if not c_title or not c_req: st.error("必填项未填"); st.stop()
-                    refs = [file_to_b64(f) for f in (c_refs or [])]
+                    refs = list(refs_cache)
                     if is_real_db:
                         db['commissions'].insert_one({
                             "_id":"C_"+uid+"_"+str(int(time.time())), "employer_name":nick,
@@ -328,6 +448,7 @@ with tabs[1]:
                             "budget":c_budget, "tags":c_tags, "references":refs,
                             "contact":c_contact, "status":"open", "applicants":[], "created_at":now(),
                         })
+                    st.session_state["post_refs_cache"] = []
                     st.success("✅ 已发布！"); st.rerun()
     
     orders = list(db['commissions'].find({}).sort("budget",-1)) if is_real_db else []
