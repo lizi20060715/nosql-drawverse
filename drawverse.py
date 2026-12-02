@@ -107,6 +107,37 @@ def get_db():
 
 db, r, is_real_db, err_msg = get_db()
 
+# ── 启动时数据自修复 ──
+if is_real_db:
+    try:
+        db['artists'].create_index('user_id', unique=True, sparse=True)
+    except: pass
+    try:
+        _uids = {}
+        for _a in db['artists'].find({}):
+            _u = _a.get('user_id')
+            if _u and _u in _uids:
+                _k = _uids[_u]
+                _k_port = _k.get('portfolio',[]) if _k else []
+                _a_port = _a.get('portfolio',[])
+                if len(_a_port) > len(_k_port):
+                    _uids[_u] = _a
+        _seen = set()
+        for _u, _keeper in _uids.items():
+            if _u in _seen: continue
+            _seen.add(_u)
+            _keepers_id = _keeper['_id']
+            for _dup in db['artists'].find({'user_id': _u}):
+                if _dup['_id'] == _keepers_id: continue
+                _loser_port = _dup.get('portfolio', [])
+                if _loser_port:
+                    _existing_srcs = {p.get('src') for p in _keeper.get('portfolio', [])}
+                    _new_items = [p for p in _loser_port if p.get('src') not in _existing_srcs]
+                    if _new_items:
+                        db['artists'].update_one({'_id': _keepers_id}, {'$push': {'portfolio': {'$each': _new_items}}})
+                db['artists'].delete_one({'_id': _dup['_id']})
+    except: pass
+
 # ── 密码工具 ──
 def hash_pw(pw, salt=None):
     if salt is None: salt = secrets.token_hex(16)
@@ -565,8 +596,14 @@ with tabs[0]:
                                     "business": [], "avatar": avatar, "portfolio": [],
                                     "joined_at": now(),
                                 }
-                                db['artists'].insert_one(new_doc)
-                                me_art_doc = new_doc
+                                try:
+                                    db['artists'].insert_one(new_doc)
+                                except Exception as dup_err:
+                                    if "duplicate key" not in str(dup_err):
+                                        raise
+                                    me_art_doc = db['artists'].find_one({"user_id": uid})
+                                if not me_art_doc:
+                                    me_art_doc = new_doc
                             added = 0
                             for f in new_works:
                                 try:
