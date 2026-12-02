@@ -18,32 +18,41 @@ st.markdown(hide_st_style, unsafe_allow_html=True)
 def get_db():
     mongo_uri = None
     redis_url = None
+    err_msg = ""
 
     try:
-        mongo_uri = st.secrets["MONGO_URI"]
-        redis_url = st.secrets["REDIS_URL"]
-    except (KeyError, FileNotFoundError):
-        pass
+        mongo_uri = st.secrets.get("MONGO_URI") or os.environ.get("MONGO_URI")
+        redis_url = st.secrets.get("REDIS_URL") or os.environ.get("REDIS_URL")
+    except Exception:
+        mongo_uri = os.environ.get("MONGO_URI")
+        redis_url = os.environ.get("REDIS_URL")
 
-    mongo_uri = mongo_uri or os.environ.get("MONGO_URI", "mongodb://localhost:27017/")
-    redis_url = redis_url or os.environ.get("REDIS_URL", None)
+    if not mongo_uri:
+        mongo_uri = "mongodb://localhost:27017/"
+
+    st.session_state["_db_info"] = {
+        "mongo_set": bool(mongo_uri and "localhost" not in mongo_uri),
+        "redis_set": bool(redis_url),
+        "mongo_host": mongo_uri.split("@")[-1].split("/")[0] if "@" in mongo_uri else "default",
+    }
 
     try:
-        client = MongoClient(mongo_uri, serverSelectionTimeoutMS=3000)
+        client = MongoClient(mongo_uri, serverSelectionTimeoutMS=8000)
         client.server_info()
         db = client['AnimeArtPlatform']
 
         if redis_url:
-            r = redis.from_url(redis_url, decode_responses=True, protocol=2)
+            r = redis.from_url(redis_url, decode_responses=True, protocol=2, socket_connect_timeout=8)
         else:
             r = redis.Redis(host='localhost', port=6379, db=0, decode_responses=True, protocol=2)
         r.ping()
 
-        return db, r, True
-    except Exception:
-        return None, None, False
+        return db, r, True, ""
+    except Exception as e:
+        err_msg = str(e)
+        return None, None, False, err_msg
 
-db, r, is_real_db = get_db()
+db, r, is_real_db, err_msg = get_db()
 
 st.markdown("""
     <div style="display: flex; align-items: center; margin-bottom: 20px; padding-top: 20px;">
@@ -61,6 +70,13 @@ if is_real_db:
     st.success("✅ 云端数据库已连接 · 数据实时同步中")
 else:
     st.warning("⚠️ 演示模式：当前展示预设数据")
+    if err_msg:
+        with st.expander("🔍 连接诊断信息（开发者看）"):
+            st.code(err_msg[:500])
+            info = st.session_state.get("_db_info", {})
+            st.write(f"MongoDB 已配置: {info.get('mongo_set')}")
+            st.write(f"Redis 已配置: {info.get('redis_set')}")
+            st.write(f"MongoDB 主机: {info.get('mongo_host')}")
 
 tab1, tab2, tab3 = st.tabs(["🎨 画师监测", "📝 约稿大厅", "🏆 热度榜单"])
 
