@@ -40,6 +40,8 @@ st.markdown(hide_st, unsafe_allow_html=True)
 # ── Session ──
 if "logged_in" not in st.session_state: st.session_state["logged_in"] = False
 if "me" not in st.session_state: st.session_state["me"] = None
+if "view_artist_id" not in st.session_state: st.session_state["view_artist_id"] = None
+if "view_commission_id" not in st.session_state: st.session_state["view_commission_id"] = None
 
 # ── DB ──
 @st.cache_resource
@@ -120,6 +122,49 @@ def get_msgs():
 
 def bump_hot(name, d=1):
     if is_real_db and name: r.zincrby('drawverse_rank', d, name)
+
+# ── 留言板 ──
+def add_message(target_type, target_id, text):
+    text = (text or "").strip()
+    if not text: return
+    me = st.session_state.get("me") or {}
+    msg = {
+        "target_type": target_type, "target_id": target_id,
+        "from_user_id": me.get("user_id", "anon"),
+        "from_nickname": me.get("nickname", "匿名"),
+        "from_role": me.get("role", ""),
+        "from_avatar": me.get("avatar") or DEFAULT_AVATAR,
+        "text": text, "created_at": now(),
+    }
+    if is_real_db:
+        db['messages'].insert_one(msg)
+
+def get_messages(target_type, target_id, limit=50):
+    if is_real_db:
+        return list(db['messages'].find({"target_type": target_type, "target_id": target_id}).sort("created_at", -1).limit(limit))
+    return []
+
+def render_messages(target_type, target_id):
+    msgs = get_messages(target_type, target_id)
+    if not msgs:
+        st.caption("💭 还没有留言，快来抢沙发~")
+    else:
+        for m in msgs:
+            left, right = st.columns([1, 11])
+            with left:
+                av = m.get("from_avatar") or DEFAULT_AVATAR
+                st.markdown(f'<img src="{av}" width="36" style="border-radius:50%;border:1px solid #FFB6C1;">', unsafe_allow_html=True)
+            with right:
+                rc = {"画师":"#FF69B4","雇主":"#2b5cff","游客":"#888"}.get(m.get("from_role",""),"#888")
+                st.markdown(f"**{m.get('from_nickname','')}** <span class='role-chip' style='background:{rc};color:white;font-size:10px;'>{m.get('from_role','')}</span> <span style='color:gray;font-size:11px;'>{m.get('created_at','')}</span>", unsafe_allow_html=True)
+                st.markdown(f"<div style='background:#fafafa;padding:6px 10px;border-radius:8px;margin:2px 0;'>{m.get('text','')}</div>", unsafe_allow_html=True)
+    
+    with st.form(f"msg_{target_type}_{target_id}", clear_on_submit=True):
+        mc1, mc2 = st.columns([5, 1])
+        with mc1: mt = st.text_input("💬 写个留言吧...", label_visibility="collapsed", key=f"mt_{target_type}_{target_id}")
+        with mc2:
+            if st.form_submit_button("📤"):
+                add_message(target_type, target_id, mt); st.rerun()
 
 # ══════════════ LOGIN / REGISTER ══════════════
 st.markdown("""
@@ -360,16 +405,86 @@ with tabs[0]:
                 st.info("👆 还没上传过作品，用上面的文件选择器选几张，点「确认上传」吧！")
     
     artists = list(db['artists'].find({})) if is_real_db else []
-    if not artists: st.info("暂无画师，切「画师」身份入驻吧！")
+    
+    search_col, filter_col = st.columns([3, 1])
+    with search_col:
+        search_q = st.text_input("🔍 搜索画师（艺名/标签/风格）", placeholder="例：赛璐璐 / 栗子 / 厚涂")
+    with filter_col:
+        sort_by = st.selectbox("排序", ["最新入驻", "热度从高到低", "作品最多"])
+    
+    if search_q:
+        q = search_q.strip().lower()
+        artists = [a for a in artists if
+                   q in a.get('name','').lower() or
+                   any(q in t.lower() for t in a.get('tags',[])) or
+                   q in a.get('intro','').lower()]
+    
+    if sort_by == "热度从高到低":
+        artists.sort(key=lambda a: sum(p.get('likes',0) for p in a.get('portfolio',[])), reverse=True)
+    elif sort_by == "作品最多":
+        artists.sort(key=lambda a: len([p for p in a.get('portfolio',[]) if p.get('src')]), reverse=True)
+    
+    if not artists: st.info("😢 没找到匹配的画师~")
     
     for art in artists:
+        likes = sum(p.get('likes',0) for p in art.get('portfolio',[]))
+        av = art.get("avatar") or DEFAULT_AVATAR
+        aid = art.get("_id", "")
+        
+        if st.session_state.get("view_artist_id") == aid:
+            with st.container():
+                bk_col, hd_col = st.columns([1, 5])
+                with bk_col:
+                    if st.button("⬅️ 返回列表", key=f"bk_{aid}"):
+                        st.session_state["view_artist_id"] = None; st.rerun()
+                with hd_col:
+                    st.markdown(f"## 🎨 {art.get('name','')} 的主页")
+            
+            top_av, top_info = st.columns([1, 3])
+            with top_av:
+                st.markdown(f'<img src="{av}" width="160" style="border-radius:50%;border:4px solid #FF69B4;box-shadow:0 4px 12px rgba(255,105,180,0.3);">', unsafe_allow_html=True)
+                st.caption(f"👤 @{art.get('user_id','')} · 📅 {art.get('joined_at','-')}")
+            with top_info:
+                st.markdown(f"**{' / '.join(art.get('tags',[]))}**")
+                if art.get("intro"): st.write(art["intro"])
+                bc = "".join([f'<span class="biz-chip">{b}</span>' for b in art.get("business",[])])
+                if bc: st.markdown(bc, unsafe_allow_html=True)
+                m1, m2, m3 = st.columns(3)
+                m1.metric("👍 总点赞", likes)
+                works = [p for p in art.get('portfolio',[]) if p.get('src')]
+                m2.metric("🖼️ 作品数", len(works))
+                if is_real_db:
+                    msg_cnt = db['messages'].count_documents({"target_type":"artist","target_id":aid})
+                else: msg_cnt = 0
+                m3.metric("💬 留言", msg_cnt)
+            
+            if works:
+                st.markdown("---")
+                st.markdown("##### 🖼️ 作品墙（点击可放大）")
+                wc = st.columns(min(4, len(works)))
+                for idx, p in enumerate(works):
+                    with wc[idx % len(wc)]:
+                        st.markdown(f'<a href="{p["src"]}" target="_blank"><img src="{p["src"]}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;box-shadow:0 2px 6px rgba(0,0,0,0.1);cursor:pointer;"></a>', unsafe_allow_html=True)
+                        lk_col, dl_col = st.columns(2)
+                        with lk_col:
+                            st.caption(f"👍 {p.get('likes',0)}")
+                        with dl_col:
+                            if st.button("赞👍", key=f"lk_w_{aid}_{idx}"):
+                                if is_real_db:
+                                    db['artists'].update_one({"_id":aid,"portfolio.src":p['src']}, {"$inc":{"portfolio.$.likes":1}})
+                                bump_hot(art.get("name",""), 1); st.rerun()
+            
+            st.markdown("---")
+            st.markdown("##### 💬 留言板")
+            render_messages("artist", aid)
+            st.stop()
+        
         with st.container():
             left, right = st.columns([1, 3])
             with left:
-                av = art.get("avatar") or DEFAULT_AVATAR
-                st.markdown(f'<img src="{av}" width="120" style="border-radius:50%;border:3px solid #FF69B4;">', unsafe_allow_html=True)
-                st.caption(f"**{art.get('name','')}**")
-                likes = sum(p.get('likes',0) for p in art.get('portfolio',[]))
+                st.markdown(f'<a href="#" style="text-decoration:none;" title="点击查看主页"><img src="{av}" width="120" style="border-radius:50%;border:3px solid #FF69B4;cursor:pointer;"></a>', unsafe_allow_html=True)
+                if st.button(f"👤 {art.get('name','')} 的主页", key=f"view_{aid}"):
+                    st.session_state["view_artist_id"] = aid; st.rerun()
                 st.caption(f"👍 {likes} · 📅 {art.get('joined_at','-')}")
             with right:
                 st.markdown(f"**{' / '.join(art.get('tags',[]))}**")
@@ -387,8 +502,8 @@ with tabs[0]:
                         st.caption(f"👍 {p.get('likes',0)}")
             lk, _ = st.columns([1, 4])
             with lk:
-                if st.button(f"👍 点赞 {likes}", key=f"lk_{art.get('_id','')}"):
-                    if is_real_db: db['artists'].update_one({"_id":art["_id"]}, {"$inc":{"portfolio.0.likes":1}})
+                if st.button(f"👍 点赞 {likes}", key=f"lk_{aid}"):
+                    if is_real_db: db['artists'].update_one({"_id":aid}, {"$inc":{"portfolio.0.likes":1}})
                     bump_hot(art.get("name",""), 1); st.rerun()
         st.divider()
 
@@ -452,38 +567,81 @@ with tabs[1]:
                     st.success("✅ 已发布！"); st.rerun()
     
     orders = list(db['commissions'].find({}).sort("budget",-1)) if is_real_db else []
-    if not orders: st.info("暂无征集，切「雇主」身份发一个吧！")
+    
+    sc1, sc2 = st.columns([3, 1])
+    with sc1:
+        o_search = st.text_input("🔍 搜索约稿（标题/雇主/预算/风格）", placeholder="例：猫 / 栗子 / 古风")
+    with sc2:
+        status_filter = st.selectbox("状态筛选", ["全部", "🟢 招募中", "🔴 已关闭"])
+    
+    if o_search:
+        q = o_search.strip().lower()
+        orders = [o for o in orders if
+                  q in o.get('title','').lower() or
+                  q in o.get('employer_name','').lower() or
+                  q in o.get('requirements','').lower() or
+                  any(q in t.lower() for t in o.get('tags',[])) or
+                  q in str(o.get('budget',''))]
+    if status_filter == "🟢 招募中":
+        orders = [o for o in orders if o.get('status','open') == 'open']
+    elif status_filter == "🔴 已关闭":
+        orders = [o for o in orders if o.get('status','') == 'closed']
+    
+    if not orders: st.info("😢 没找到匹配的征集~")
     
     for o in orders:
+        oid = o.get("_id","")
         badge = {"open":"🟢 招募中","closed":"🔴 已关闭","in_progress":"🟡 进行中"}.get(o.get("status","open"),"🟢")
-        st.markdown(f"### {badge} ¥{o.get('budget',0)} · {o.get('title','未命名')}")
-        st.caption(f"雇主：{o.get('employer_name','匿名')} · {o.get('created_at','')} · 风格：{'/'.join(o.get('tags',[]))}")
+        em_col, hd_col = st.columns([1, 5])
+        with em_col:
+            if st.button(("📂 展开详情" if st.session_state.get("view_commission_id") != oid else "📂 收起"), key=f"vw_c_{oid}"):
+                if st.session_state.get("view_commission_id") == oid:
+                    st.session_state["view_commission_id"] = None
+                else:
+                    st.session_state["view_commission_id"] = oid
+                st.rerun()
+        with hd_col:
+            st.markdown(f"### {badge} ¥{o.get('budget',0)} · {o.get('title','未命名')}")
+        st.caption(f"💼 雇主：{o.get('employer_name','匿名')} · {o.get('created_at','')} · 风格：{'/'.join(o.get('tags',[]))}")
         st.write(o.get("requirements",""))
-        refs = o.get("references", []) or []
-        if refs:
-            st.markdown("##### 🖼️ 雇主提供的参考图")
-            cols = st.columns(min(4, len(refs)))
-            for idx, src in enumerate(refs):
-                with cols[idx % len(cols)]:
-                    st.markdown(f'<img src="{src}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;">', unsafe_allow_html=True)
-        apps = o.get("applicants", []) or []
-        a1, a2 = st.columns([3, 1])
-        with a1:
-            if apps: st.caption(f"✍️ {len(apps)} 位画师申请：" + "、".join([f"🎨{a['artist_name']}" for a in apps]))
-            else: st.caption("暂无申请")
-        with a2:
-            if role == "画师" and o.get("status")=="open":
-                if st.button("✋ 我要接单", key=f"app_{o.get('_id','')}"):
-                    exists = [a for a in apps if a.get("user_id")==uid]
-                    if exists: st.warning("已申请过"); st.stop()
-                    if is_real_db:
-                        db['commissions'].update_one({"_id":o["_id"]}, {"$addToSet":{"applicants":{"user_id":uid,"artist_name":nick,"applied_at":now()}}})
-                    bump_hot(nick, 5)
-                    st.success("🎉 申请成功！去聊天室和雇主聊吧~"); st.rerun()
-            elif role == "雇主" and o.get("employer_id")==uid and o.get("status")=="open":
-                if st.button("🔒 关闭", key=f"cl_{o.get('_id','')}"):
-                    if is_real_db: db['commissions'].update_one({"_id":o["_id"]}, {"$set":{"status":"closed"}})
-                    st.rerun()
+        
+        if st.session_state.get("view_commission_id") == oid:
+            refs = o.get("references", []) or []
+            if refs:
+                st.markdown("##### 🖼️ 雇主提供的参考图")
+                cols = st.columns(min(4, len(refs)))
+                for idx, src in enumerate(refs):
+                    with cols[idx % len(cols)]:
+                        st.markdown(f'<img src="{src}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;">', unsafe_allow_html=True)
+            apps = o.get("applicants", []) or []
+            st.markdown("---")
+            app_col, hire_col = st.columns([2, 2])
+            with app_col:
+                st.markdown(f"##### ✍️ 申请的画师（{len(apps)}人）")
+                if apps:
+                    for a in apps:
+                        st.markdown(f"- 🎨 **{a.get('artist_name','')}** · 申请于 {a.get('applied_at','')}")
+                else:
+                    st.caption("暂无申请~")
+            with hire_col:
+                if role == "画师" and o.get("status")=="open":
+                    if st.button("✋ 我要接单！", key=f"app_{oid}", type="primary"):
+                        exists = [a for a in apps if a.get("user_id")==uid]
+                        if exists: st.warning("你已申请过"); st.stop()
+                        if is_real_db:
+                            db['commissions'].update_one({"_id":oid}, {"$addToSet":{"applicants":{"user_id":uid,"artist_name":nick,"applied_at":now()}}})
+                        bump_hot(nick, 5)
+                        st.success("🎉 申请成功！下方留言板打个招呼吧~"); st.rerun()
+                if role == "雇主" and o.get("employer_id")==uid and o.get("status")=="open":
+                    if st.button("🔒 关闭此征集", key=f"cl_{oid}"):
+                        if is_real_db: db['commissions'].update_one({"_id":oid}, {"$set":{"status":"closed"}})
+                        st.rerun()
+            if o.get("contact"):
+                st.markdown("---")
+                st.markdown(f"📞 **雇主联系方式**: {o.get('contact')}")
+            st.markdown("---")
+            st.markdown("##### 💬 留言交流区（画师和雇主都能留言）")
+            render_messages("commission", oid)
         st.divider()
 
 # ──────────── TAB3 热度榜 ────────────
