@@ -80,6 +80,12 @@ if "view_commission_id" not in st.session_state: st.session_state["view_commissi
 if "view_user_id" not in st.session_state: st.session_state["view_user_id"] = None
 if "theme" not in st.session_state: st.session_state["theme"] = "🌸 樱花粉"
 if "avatar_frame" not in st.session_state: st.session_state["avatar_frame"] = "粉色爱心框"
+if "session_expire" not in st.session_state: st.session_state["session_expire"] = 0
+
+import time as _time
+if st.session_state["logged_in"] and _time.time() > st.session_state["session_expire"]:
+    st.session_state["logged_in"] = False; st.session_state["me"] = None
+    st.warning("⏰ 登录已过期（超过24小时），请重新登录")
 if "custom_bg" not in st.session_state: st.session_state["custom_bg"] = None
 
 st.markdown(build_css(st.session_state["theme"], st.session_state["avatar_frame"], st.session_state.get("custom_bg")), unsafe_allow_html=True)
@@ -184,16 +190,37 @@ def send_msg(text):
     msg = {"uid": me["user_id"], "name": me.get("nickname","匿名"),
            "role": me.get("role",""), "text": text.strip(), "t": now()}
     if is_real_db:
-        r.lpush(chat_key(), json.dumps(msg, ensure_ascii=False))
-        r.ltrim(chat_key(), 0, 199)
+        try:
+            if r:
+                r.lpush(chat_key(), json.dumps(msg, ensure_ascii=False))
+                r.ltrim(chat_key(), 0, 199)
+        except: pass
+        try:
+            db['messages'].insert_one({"target_type":"chat", "target_id":"global", **msg, "created_at": now()})
+        except: pass
+
 def get_msgs():
     if is_real_db:
-        raw = r.lrange(chat_key(), 0, 99)
-        return [json.loads(x) for x in reversed(raw)]
+        try:
+            if r:
+                raw = r.lrange(chat_key(), 0, 99)
+                if raw: return [json.loads(x) for x in reversed(raw)]
+        except: pass
+        try:
+            return list(db['messages'].find({"target_type":"chat", "target_id":"global"}).sort("created_at", -1).limit(100))
+        except: pass
     return [{"uid":"sys","name":"系统","role":"","text":"欢迎~ 注册登录后就能发帖了","t":now()}]
 
 def bump_hot(name, d=1):
-    if is_real_db and name: r.zincrby('drawverse_rank', d, name)
+    if not name: return
+    if is_real_db:
+        try:
+            if r:
+                r.zincrby('drawverse_rank', d, name); return
+        except: pass
+        try:
+            db['artists'].update_one({"name": name}, {"$inc": {"hot_score": d}})
+        except: pass
 
 # ── 留言板 ──
 def add_message(target_type, target_id, text):
@@ -316,6 +343,7 @@ if not st.session_state["logged_in"]:
                 if not verify_pw(p, user["password_salt"], user["password_hash"]):
                     st.error("❌ 密码不对，再想想？或点「找回密码」"); st.stop()
                 st.session_state["logged_in"] = True
+                st.session_state["session_expire"] = _time.time() + 86400
                 st.session_state["me"] = {
                     "user_id": user["username"], "username": user["username"],
                     "nickname": user.get("nickname", user["username"]),
@@ -350,6 +378,7 @@ if not st.session_state["logged_in"]:
                     "created_at": now(),
                 })
                 st.session_state["logged_in"] = True
+                st.session_state["session_expire"] = _time.time() + 86400
                 st.session_state["me"] = {
                     "user_id": ru, "username": ru, "nickname": rk,
                     "role": rr, "avatar": avatar,
@@ -741,10 +770,16 @@ with tabs[0]:
                     with cols[idx % len(cols)]:
                         st.markdown(f'<img src="{p["src"]}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;box-shadow:0 2px 6px rgba(0,0,0,0.1);">', unsafe_allow_html=True)
                         st.caption(f"👍 {p.get('likes',0)}")
+            else:
+                st.caption("🖼️ 还没上传作品哦~")
             lk, _ = st.columns([1, 4])
             with lk:
-                if st.button(f"👍 点赞 {likes}", key=f"lk_{aid}"):
-                    if is_real_db: db['artists'].update_one({"_id":aid}, {"$inc":{"portfolio.0.likes":1}})
+                uid_like = st.session_state.get("me", {}).get("user_id", "anon")
+                already_liked = uid_like != "anon" and uid_like in art.get("liked_by", [])
+                btn_label = f"✅ 已点赞" if already_liked else f"👍 点赞 {likes}"
+                if st.button(btn_label, key=f"lk_{aid}", disabled=already_liked):
+                    if is_real_db and not already_liked:
+                        db['artists'].update_one({"_id":aid}, {"$inc":{"portfolio.0.likes":1}, "$addToSet":{"liked_by": uid_like}})
                     bump_hot(art.get("name",""), 1); st.rerun()
         st.divider()
 
@@ -891,8 +926,13 @@ with tabs[2]:
     st.caption("Redis Sorted Set · 点赞+1 / 申请+5 / 入驻+10")
     if st.button("🔄 刷新"): st.rerun()
     if is_real_db:
-        try: top = r.zrevrange('drawverse_rank', 0, -1, withscores=True)
+        try:
+            top = r.zrevrange('drawverse_rank', 0, -1, withscores=True)
         except: top = []
+        if not top:
+            try:
+                top = [(a['name'], a.get('hot_score', 0)) for a in db['artists'].find({}, {'name':1,'hot_score':1}).sort('hot_score', -1).limit(20)]
+            except: top = []
     else: top = [("吉娃娃大王",120),("栗子",85),("小鱼",45),("其他画师",30)]
     if not top: st.info("暂无数据")
     else:
