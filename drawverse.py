@@ -21,11 +21,11 @@ def get_db():
     err_msg = ""
 
     try:
-        mongo_uri = st.secrets.get("MONGO_URI") or os.environ.get("MONGO_URI")
-        redis_url = st.secrets.get("REDIS_URL") or os.environ.get("REDIS_URL")
+        mongo_uri = st.secrets.get("MONGO_URI") or os.environ.get("MONGO_URI") or os.environ.get("MONGO_PUBLIC_URL")
+        redis_url = st.secrets.get("REDIS_URL") or os.environ.get("REDIS_URL") or os.environ.get("REDIS_PUBLIC_URL")
     except Exception:
-        mongo_uri = os.environ.get("MONGO_URI")
-        redis_url = os.environ.get("REDIS_URL")
+        mongo_uri = os.environ.get("MONGO_URI") or os.environ.get("MONGO_PUBLIC_URL")
+        redis_url = os.environ.get("REDIS_URL") or os.environ.get("REDIS_PUBLIC_URL")
 
     if not mongo_uri:
         mongo_uri = "mongodb://localhost:27017/"
