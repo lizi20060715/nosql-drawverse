@@ -3,6 +3,8 @@ from pymongo import MongoClient
 import redis
 import os
 
+os.environ.setdefault("STREAMLIT_SERVER_PORT", os.environ.get("PORT", "8501"))
+
 st.set_page_config(page_title="绘梦次元", page_icon="🎨", layout="centered")
 
 hide_st_style = """
@@ -45,7 +47,6 @@ def get_db():
 
 db, r, is_real_db = get_db()
 
-# --- 顶部标题区 ---
 st.markdown("""
     <div style="display: flex; align-items: center; margin-bottom: 20px; padding-top: 20px;">
         <div style="background-color: #FF69B4; color: white; padding: 10px 15px; border-radius: 10px; font-weight: bold; font-size: 24px; margin-right: 15px;">
@@ -59,21 +60,18 @@ st.markdown("""
     """, unsafe_allow_html=True)
 
 if is_real_db:
-    st.success("✅ 本地数据库已连接 · 数据实时同步中")
+    st.success("✅ 云端数据库已连接 · 数据实时同步中")
 else:
-    st.warning("⚠️ 演示模式：当前处于云端环境，展示的是预设演示数据")
+    st.warning("⚠️ 演示模式：当前展示预设数据")
 
-# --- 选项卡 ---
 tab1, tab2, tab3 = st.tabs(["🎨 画师监测", "📝 约稿大厅", "🏆 热度榜单"])
 
 with tab1:
     st.markdown("#### 画师状态看板")
     
-    # 决定是读数据库还是读预设数据
     if is_real_db:
         artists = list(db['artists'].find({}))
     else:
-        # 预设演示数据
         artists = [
             {"name": "栗子", "tags": ["赛璐璐", "日系", "萌宠"], "portfolio": [{"likes": 850}, {"likes": 620}]},
             {"name": "吉娃娃大王", "tags": ["厚涂", "兽设"], "portfolio": [{"likes": 1200}]}
@@ -83,7 +81,6 @@ with tab1:
         likes = sum(p.get('likes', 0) for p in artist.get('portfolio', []))
         base_line = likes * 0.8 
         
-        # 精美的卡片样式
         st.markdown(f"""
         <div style="border-left: 6px solid #f5a623; background-color: #fcfcfc; padding: 20px; border-radius: 8px; margin-bottom: 15px; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
             <p style="margin: 0; color: #666; font-size: 16px;">画师：{artist.get('name', '未知')}</p>
