@@ -1,5 +1,5 @@
 [build]
-builder = "DOCKERFILE"
+builder = "NIXPACKS"
 
 [deploy]
 startCommand = "streamlit run drawverse.py --server.port $PORT --server.address 0.0.0.0"
