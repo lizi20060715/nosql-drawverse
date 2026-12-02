@@ -25,26 +25,65 @@ _DEFAULT_SVG = """<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'>
 </svg>"""
 DEFAULT_AVATAR = "data:image/svg+xml;base64," + base64.b64encode(_DEFAULT_SVG.encode()).decode()
 
-hide_st = """
+THEMES = {
+    "🌸 樱花粉": {"primary":"#FF69B4","bg":"linear-gradient(135deg,#FFF0F5,#FFE4EC)","card":"#FFFAFC","text":"#333"},
+    "🌙 夜幕紫": {"primary":"#9B59B6","bg":"linear-gradient(135deg,#2C1654,#1a0b3d)","card":"#3d1f6e","text":"#F0E6FF"},
+    "🌊 星海蓝": {"primary":"#3498DB","bg":"linear-gradient(135deg,#EBF5FB,#D6EAF8)","card":"#FFFFFF","text":"#2C3E50"},
+    "🍀 薄荷绿": {"primary":"#27AE60","bg":"linear-gradient(135deg,#E8F8F5,#D5F5E3)","card":"#FFFFFF","text":"#1E8449"},
+    "🔥 焦糖橘": {"primary":"#E67E22","bg":"linear-gradient(135deg,#FEF9E7,#FCF3CF)","card":"#FFFFFF","text":"#784212"},
+}
+
+FRAME_STYLES = {
+    "粉色爱心框": "border:4px solid #FFB6C1;box-shadow:0 0 20px rgba(255,182,193,0.5);",
+    "紫色星光框": "border:4px solid #9B59B6;box-shadow:0 0 20px rgba(155,89,182,0.5);",
+    "简约白边": "border:2px solid #ddd;box-shadow:0 2px 8px rgba(0,0,0,0.1);",
+    "发光彩虹": "border:4px solid;box-shadow:0 0 25px rgba(255,105,180,0.6);border-image:linear-gradient(45deg,#ff69b4,#9b59b6,#3498db) 1;",
+}
+
+DEFAULT_BG = "linear-gradient(135deg, #FFF0F5 0%, #FFE4EC 50%, #E8F8F5 100%)"
+
+def build_css(theme_key, frame_key, bg_style=None):
+    t = THEMES.get(theme_key, THEMES["🌸 樱花粉"])
+    frame = FRAME_STYLES.get(frame_key, FRAME_STYLES["粉色爱心框"])
+    bg = bg_style or t["bg"]
+    return f"""
 <style>
-#MainMenu {visibility:hidden;} footer {visibility:hidden;} header {visibility:hidden;}
-.chat-bubble {padding:10px 14px;border-radius:14px;margin:4px 0;max-width:80%;font-size:14px;}
-.chat-me {background:#FF69B4;color:white;margin-left:auto;}
-.chat-other {background:#f0f0f0;color:#333;}
-.role-chip {display:inline-block;padding:2px 10px;border-radius:10px;font-size:12px;margin-right:4px;}
-.biz-chip {background:#FFE4F1;color:#FF69B4;padding:3px 10px;border-radius:12px;font-size:12px;margin:3px;display:inline-block;}
+#MainMenu {{visibility:hidden;}} footer {{visibility:hidden;}} header {{visibility:hidden;}}
+.stApp {{background: {bg}; background-attachment: fixed;}}
+.block-container {{padding-top: 1.5rem; padding-bottom: 2rem;}}
+.chat-bubble {{padding:10px 14px;border-radius:16px;margin:4px 0;max-width:80%;font-size:14px;box-shadow:0 1px 4px rgba(0,0,0,0.08);}}
+.chat-me {{background:{t['primary']};color:white;margin-left:auto;}}
+.chat-other {{background:rgba(255,255,255,0.9);color:{t['text']};}}
+.role-chip {{display:inline-block;padding:2px 10px;border-radius:10px;font-size:11px;margin-right:4px;font-weight:600;}}
+.biz-chip {{background:{t['primary']}22;color:{t['primary']};padding:3px 10px;border-radius:14px;font-size:12px;margin:3px;display:inline-block;font-weight:500;}}
+.stButton>button {{border-radius:20px!important;transition:all 0.2s;}}
+.stButton>button:hover {{transform:translateY(-2px);box-shadow:0 4px 12px {t['primary']}40;}}
+div[data-testid="stMetric"] {{background:rgba(255,255,255,0.7);backdrop-filter:blur(8px);border-radius:12px;padding:8px;box-shadow:0 2px 6px rgba(0,0,0,0.06);}}
+.avatar-circle {{border-radius:50%;{frame}}}
+h1,h2,h3 {{color:{t['text']}!important;}}
+.stTabs [data-baseweb="tab"] {{border-radius:12px 12px 0 0 !important;}}
+.stTabs [aria-selected="true"] {{background:{t['primary']}22 !important;color:{t['primary']} !important;font-weight:700;}}
+.stExpander {{border-radius:12px;overflow:hidden;}}
+input, textarea, select {{border-radius:10px !important;}}
+@media (max-width: 640px) {{
+    .block-container {{padding: 1rem 0.5rem;}}
+    .chat-bubble {{max-width:95%;font-size:13px;}}
+}}
 </style>
 """
-st.markdown(hide_st, unsafe_allow_html=True)
 
 # ── Session ──
 if "logged_in" not in st.session_state: st.session_state["logged_in"] = False
 if "me" not in st.session_state: st.session_state["me"] = None
 if "view_artist_id" not in st.session_state: st.session_state["view_artist_id"] = None
 if "view_commission_id" not in st.session_state: st.session_state["view_commission_id"] = None
+if "theme" not in st.session_state: st.session_state["theme"] = "🌸 樱花粉"
+if "avatar_frame" not in st.session_state: st.session_state["avatar_frame"] = "粉色爱心框"
+if "custom_bg" not in st.session_state: st.session_state["custom_bg"] = None
 
-# ── DB ──
-@st.cache_resource
+st.markdown(build_css(st.session_state["theme"], st.session_state["avatar_frame"], st.session_state.get("custom_bg")), unsafe_allow_html=True)
+
+# ── DB（不缓存，避免 MongoDB 先开后开导致 is_real_db 卡死） ──
 def get_db():
     mongo_uri = redis_url = None
     try:
@@ -55,11 +94,12 @@ def get_db():
         redis_url = os.environ.get("REDIS_URL") or os.environ.get("REDIS_PUBLIC_URL")
     if not mongo_uri: mongo_uri = "mongodb://localhost:27017/"
     try:
-        c = MongoClient(mongo_uri, serverSelectionTimeoutMS=8000); c.server_info()
+        c = MongoClient(mongo_uri, serverSelectionTimeoutMS=5000); c.server_info()
         db = c['AnimeArtPlatform']
-        if redis_url: r = redis.from_url(redis_url, decode_responses=True, protocol=2, socket_connect_timeout=8)
+        if redis_url: r = redis.from_url(redis_url, decode_responses=True, protocol=2, socket_connect_timeout=5)
         else: r = redis.Redis(host='localhost', port=6379, db=0, decode_responses=True, protocol=2)
-        r.ping()
+        try: r.ping()
+        except: r = None
         return db, r, True, ""
     except Exception as e:
         return None, None, False, str(e)
@@ -166,84 +206,144 @@ def render_messages(target_type, target_id):
             if st.form_submit_button("📤"):
                 add_message(target_type, target_id, mt); st.rerun()
 
-# ══════════════ LOGIN / REGISTER ══════════════
+# ── 私聊 ──
+def dm_key(u1, u2):
+    pair = sorted([u1, u2])
+    return f"dm_{pair[0]}_vs_{pair[1]}"
+
+def send_dm(to_user, text):
+    text = (text or "").strip()
+    if not text: return
+    me = st.session_state["me"]
+    msg = {
+        "key": dm_key(me["user_id"], to_user),
+        "from_id": me["user_id"], "from_nick": me["nickname"],
+        "from_avatar": me.get("avatar") or DEFAULT_AVATAR,
+        "to_id": to_user, "text": text, "created_at": now(),
+    }
+    if is_real_db: db['dms'].insert_one(msg)
+
+def get_dms(other_user):
+    if is_real_db:
+        return list(db['dms'].find({"key": dm_key(st.session_state["me"]["user_id"], other_user)}).sort("created_at", 1))
+    return []
+
+def list_conversations():
+    if not is_real_db: return []
+    me = st.session_state["me"]["user_id"]
+    my_msgs = list(db['dms'].find({"$or":[{"from_id":me},{"to_id":me}]}).sort("created_at", -1))
+    seen = {}
+    for m in my_msgs:
+        other = m["to_id"] if m["from_id"] == me else m["from_id"]
+        if other not in seen:
+            u = db['users'].find_one({"username": other}) or {}
+            seen[other] = {
+                "user_id": other,
+                "nickname": u.get("nickname", other),
+                "avatar": u.get("avatar") or DEFAULT_AVATAR,
+                "last_msg": m["text"],
+                "last_time": m["created_at"],
+            }
+    return list(seen.values())
+
+# ══════════════ LOGIN / REGISTER / RECOVER ══════════════
 st.markdown("""
 <div style="display:flex;align-items:center;margin-bottom:15px;padding-top:10px;">
-    <div style="background:#FF69B4;color:white;padding:10px 15px;border-radius:10px;font-weight:bold;font-size:24px;margin-right:15px;">绘梦</div>
+    <div style="background:linear-gradient(135deg,#FF69B4,#9B59B6);color:white;padding:10px 15px;border-radius:14px;font-weight:bold;font-size:22px;margin-right:15px;box-shadow:0 4px 12px rgba(255,105,180,0.3);">🎨 绘梦</div>
     <div><h2 style="margin:0;">绘梦次元 · 二次元画师约稿平台</h2>
-    <p style="margin:0;color:gray;font-size:13px;">MongoDB + Redis 双存储 · 永久在线 · 支持互动</p></div>
+    <p style="margin:0;color:#888;font-size:13px;">MongoDB + Redis 双存储 · 永久在线 · 朋友互动</p></div>
 </div>
 """, unsafe_allow_html=True)
 
 if not st.session_state["logged_in"]:
-    st.markdown("---")
-    status_col, chat_col = st.columns([3, 1])
-    with status_col:
-        if is_real_db: st.success("✅ 云端数据库已连接")
-        else: st.warning("⚠️ 演示模式")
-    with chat_col: st.metric("💬 在线消息", int(r.llen(chat_key()) or 0) if is_real_db else 0)
-    st.markdown("---")
+    sc1, sc2 = st.columns([3, 1])
+    with sc1:
+        if is_real_db: st.success("✅ 数据库已连接（用户数据持久保存）")
+        else: st.error("❌ 数据库连不上！请先启动 MongoDB")
+    with sc2: st.metric("👥 用户数", db['users'].count_documents({}) if is_real_db else 0)
     
+    st.markdown("---")
     st.markdown("## 🔐 欢迎来到绘梦次元")
-    st.caption("注册/登录后就能发布约稿、接单、上传作品、和朋友聊天啦~")
+    st.caption("注册一个账号 → 登录 → 就能发约稿、接单、上传作品、私聊朋友啦~")
     
-    tab_l, tab_r = st.tabs(["🔑 登录", "📝 注册"])
+    tab_l, tab_r, tab_f = st.tabs(["🔑 登录", "📝 注册", "🔑 找回密码"])
     
     with tab_l:
-        with st.form("login"):
-            u = st.text_input("用户名")
-            p = st.text_input("密码", type="password")
-            if st.form_submit_button("🚀 登录"):
+        with st.form("login", clear_on_submit=True):
+            u = st.text_input("👤 用户名")
+            p = st.text_input("🔒 密码", type="password")
+            if st.form_submit_button("🚀 立即登录", type="primary", use_container_width=True):
                 if not u or not p: st.error("用户名和密码必填"); st.stop()
-                if is_real_db:
-                    user = db['users'].find_one({"username": u})
-                else:
-                    demo = {"username":"栗子","password":"123456","nickname":"栗子","role":"画师"}
-                    user = demo if (u==demo["username"] and p==demo["password"]) else None
-                if not user: st.error("用户不存在"); st.stop()
-                if is_real_db:
-                    if not verify_pw(p, user["password_salt"], user["password_hash"]):
-                        st.error("密码错误"); st.stop()
+                if not is_real_db: st.error("数据库没连上，无法验证密码"); st.stop()
+                user = db['users'].find_one({"username": u})
+                if not user: st.error(f"❌ 找不到用户「{u}」，请检查拼写或去注册"); st.stop()
+                if not verify_pw(p, user["password_salt"], user["password_hash"]):
+                    st.error("❌ 密码不对，再想想？或点「找回密码」"); st.stop()
                 st.session_state["logged_in"] = True
                 st.session_state["me"] = {
-                    "user_id": user.get("username"),
-                    "username": user.get("username"),
-                    "nickname": user.get("nickname", user.get("username")),
+                    "user_id": user["username"], "username": user["username"],
+                    "nickname": user.get("nickname", user["username"]),
                     "role": user.get("role", "游客"),
                     "avatar": user.get("avatar") or DEFAULT_AVATAR,
                 }
-                st.success(f"✅ 欢迎回来 {user['nickname']}！")
+                st.success(f"✅ 欢迎回来 {user.get('nickname','')}！")
                 st.rerun()
     
     with tab_r:
         with st.form("register"):
             c1, c2 = st.columns(2)
-            with c1: ru = st.text_input("用户名 (唯一)")
-            with c2: rk = st.text_input("昵称 (显示名)")
-            rp = st.text_input("密码 (至少6位)", type="password")
-            rr = st.radio("身份", ["画师", "雇主", "游客"], horizontal=True)
-            rav = st.file_uploader("📸 上传头像（可跳过，默认小兔子）", type=["png","jpg","jpeg"], key="rav")
-            if st.form_submit_button("🎉 立即注册"):
+            with c1: ru = st.text_input("👤 用户名（唯一，登录用）", placeholder="例：lizi001")
+            with c2: rk = st.text_input("✨ 昵称（显示给朋友看）", placeholder="例：小栗子")
+            rp = st.text_input("🔒 密码（至少6位）", type="password")
+            rr = st.radio("🎭 你的身份", ["画师", "雇主", "游客"], horizontal=True)
+            rsv = st.text_input("❓ 安全问题（找回密码用）", placeholder="例：我的第一只猫叫？")
+            rsa = st.text_input("💡 安全答案", placeholder="例：团子")
+            rav = st.file_uploader("📸 上传头像（可跳过，默认粉色小兔子）", type=["png","jpg","jpeg"])
+            if st.form_submit_button("🎉 立即注册", type="primary", use_container_width=True):
                 if not ru or not rk or len(rp) < 6: st.error("必填项未完成，密码至少6位"); st.stop()
-                if is_real_db:
-                    if db['users'].find_one({"username": ru}): st.error("用户名已存在"); st.stop()
-                    salt, h = hash_pw(rp)
-                    avatar = file_to_b64(rav) if rav else DEFAULT_AVATAR
-                    db['users'].insert_one({
-                        "username": ru, "password_salt": salt, "password_hash": h,
-                        "nickname": rk, "role": rr, "avatar": avatar,
-                        "created_at": now(),
-                    })
+                if not is_real_db: st.error("数据库没连上，无法注册"); st.stop()
+                if db['users'].find_one({"username": ru}): st.error("用户名已被占用，换一个"); st.stop()
+                salt, h = hash_pw(rp)
+                avatar = file_to_b64(rav) if rav else DEFAULT_AVATAR
+                db['users'].insert_one({
+                    "username": ru, "password_salt": salt, "password_hash": h,
+                    "nickname": rk, "role": rr, "avatar": avatar,
+                    "security_q": rsv, "security_a": rsa,
+                    "theme": st.session_state.get("theme","🌸 樱花粉"),
+                    "avatar_frame": st.session_state.get("avatar_frame","粉色爱心框"),
+                    "created_at": now(),
+                })
                 st.session_state["logged_in"] = True
                 st.session_state["me"] = {
                     "user_id": ru, "username": ru, "nickname": rk,
-                    "role": rr, "avatar": file_to_b64(rav) if rav else DEFAULT_AVATAR,
+                    "role": rr, "avatar": avatar,
                 }
-                st.success(f"🎉 注册成功！{rk} 欢迎加入绘梦次元~")
+                st.success(f"🎉 {rk} 欢迎加入绘梦次元！所有朋友都能看到你啦~")
                 st.rerun()
     
-    # Demo 登录按钮
-    st.caption("快速体验: 用户名 `栗子` 密码 `123456`")
+    with tab_f:
+        st.markdown("### 🔑 找回密码")
+        st.caption("回答你注册时设置的安全问题来重置密码")
+        with st.form("recover"):
+            fu = st.text_input("👤 你的用户名")
+            fsq = st.text_input("❓ 安全问题答案", placeholder="例：团子")
+            fnp = st.text_input("🔒 新密码（至少6位）", type="password")
+            if st.form_submit_button("✅ 重置密码", type="primary", use_container_width=True):
+                if not is_real_db: st.error("数据库没连上"); st.stop()
+                user = db['users'].find_one({"username": fu})
+                if not user: st.error("找不到这个用户"); st.stop()
+                if not fsq or user.get("security_a","").strip().lower() != fsq.strip().lower():
+                    st.error("安全答案不对哦~"); st.stop()
+                if len(fnp) < 6: st.error("新密码至少6位"); st.stop()
+                salt, h = hash_pw(fnp)
+                db['users'].update_one({"username": fu}, {"$set":{"password_salt":salt,"password_hash":h}})
+                st.success("✅ 密码已重置！去「登录」tab 用新密码登录吧~")
+    
+    st.markdown("---")
+    tip_col1, tip_col2, tip_col3 = st.columns(3)
+    with tip_col1: st.info("📌 测试账号\n`栗子` / `123456`")
+    with tip_col2: st.info("📌 测试账号\n`吉娃娃大王` / `123456`")
+    with tip_col3: st.info("📌 测试账号\n`喵喵雇主` / `123456`")
     st.stop()
 
 # ══════════════ LOGGED IN VIEW ══════════════
@@ -252,63 +352,89 @@ uid = me["user_id"]
 nick = me["nickname"]
 role = me["role"]
 avatar = me.get("avatar") or DEFAULT_AVATAR
+cur_theme = st.session_state.get("theme", "🌸 樱花粉")
+cur_frame = st.session_state.get("avatar_frame", "粉色爱心框")
+frame_style = FRAME_STYLES.get(cur_frame, FRAME_STYLES["粉色爱心框"])
 
-# 状态栏
-status_col, chat_col, user_col = st.columns([3, 1, 2])
+status_col, user_col, dm_col = st.columns([2, 2, 1])
 with status_col:
-    if is_real_db: st.success("✅ 云端数据库已连接 · 实时同步")
-    else: st.warning("⚠️ 演示模式")
-with chat_col:
-    st.metric("💬 消息", int(r.llen(chat_key()) or 0) if is_real_db else 0)
+    if is_real_db: st.success("✅ 数据库已连接 · 实时同步")
+    else: st.error("❌ 数据库断了！")
 with user_col:
-    a1, a2, a3 = st.columns([1, 2, 1])
-    with a1: st.markdown(f'<img src="{avatar}" width="60" style="border-radius:50%;border:2px solid #FF69B4;">', unsafe_allow_html=True)
+    a1, a2, a3 = st.columns([1, 3, 1])
+    with a1: st.markdown(f'<img src="{avatar}" width="56" class="avatar-circle" style="{frame_style}">', unsafe_allow_html=True)
     with a2:
         rc = {"画师":"#FF69B4","雇主":"#2b5cff","游客":"#888"}.get(role,"#888")
         st.markdown(f"**{nick}** <span class='role-chip' style='background:{rc};color:white;'>{role}</span>", unsafe_allow_html=True)
-        st.caption(f"@{uid}")
+        st.caption(f"@{uid} · 🎨 {cur_theme}")
     with a3:
         if st.button("🚪 登出"):
-            st.session_state["logged_in"] = False
-            st.session_state["me"] = None
-            st.rerun()
+            st.session_state["logged_in"] = False; st.session_state["me"] = None; st.rerun()
+with dm_col:
+    convs = list_conversations()
+    if convs:
+        st.metric("💌 私聊", len(convs))
 
-# ── 个人资料修改 ──
-with st.expander("⚙️ 修改我的资料"):
-    if is_real_db:
-        cur = db['users'].find_one({"username": uid}) or {}
-    else:
-        cur = {"nickname": nick, "role": role, "avatar": avatar}
+with st.expander("⚙️ 装扮中心 + 个人设置", expanded=False):
+    tab_skin, tab_prof = st.tabs(["🎨 主题装扮", "👤 资料/密码"])
     
-    up_col, av_col = st.columns([2, 1])
-    with up_col:
-        new_nick = st.text_input("昵称", value=cur.get("nickname", nick))
-        new_role = st.radio("身份", ["画师","雇主","游客"], index=["画师","雇主","游客"].index(cur.get("role",role)), horizontal=True)
-        new_pw = st.text_input("改密码 (留空不改)", type="password")
-    with av_col:
-        new_av_file = st.file_uploader("换头像", type=["png","jpg","jpeg"], key="update_av")
-        if new_av_file:
-            st.markdown(f'<img src="{file_to_b64(new_av_file)}" width="100" style="border-radius:50%;">', unsafe_allow_html=True)
+    with tab_skin:
+        st.markdown("#### 🎀 选择主题配色（即时生效）")
+        tc = st.columns(len(THEMES))
+        for i, (tk, tv) in enumerate(THEMES.items()):
+            with tc[i % len(tc)]:
+                if st.button(tk, key=f"th_{tk}", use_container_width=True,
+                           type=("primary" if tk == cur_theme else "secondary")):
+                    st.session_state["theme"] = tk; st.rerun()
+        
+        st.markdown("#### 💍 头像边框装饰")
+        fc = st.columns(len(FRAME_STYLES))
+        for i, (fk, fv) in enumerate(FRAME_STYLES.items()):
+            with fc[i % len(fc)]:
+                if st.button(f"✨ {fk}", key=f"fr_{fk}", use_container_width=True,
+                           type=("primary" if fk == cur_frame else "secondary")):
+                    st.session_state["avatar_frame"] = fk; st.rerun()
+        
+        st.markdown("#### 🌄 自定义背景图（可选）")
+        bg_file = st.file_uploader("上传一张图片作为全站背景", type=["png","jpg","jpeg","webp"], key="bg_upload")
+        if bg_file:
+            b64bg = base64.b64encode(bg_file.read()).decode()
+            bg_style = f"url('data:image/jpeg;base64,{b64bg}') center/cover fixed"
+            if st.button("✅ 应用这张背景", type="primary"):
+                st.session_state["custom_bg"] = bg_style; st.rerun()
+        elif st.button("🗑️ 恢复默认渐变背景"):
+            st.session_state["custom_bg"] = None; st.rerun()
     
-    if st.button("💾 保存修改"):
-        updates = {"nickname": new_nick, "role": new_role}
-        if new_av_file:
-            updates["avatar"] = file_to_b64(new_av_file)
-            st.session_state["me"]["avatar"] = updates["avatar"]
-        if new_pw:
-            salt, h = hash_pw(new_pw, cur.get("password_salt"))
-            updates["password_salt"] = salt
-            updates["password_hash"] = h
-        if is_real_db:
-            db['users'].update_one({"username": uid}, {"$set": updates})
-        st.session_state["me"]["nickname"] = new_nick
-        st.session_state["me"]["role"] = new_role
-        st.success("✅ 已保存！"); st.rerun()
+    with tab_prof:
+        cur = db['users'].find_one({"username": uid}) if is_real_db else {}
+        pc1, pc2 = st.columns([2, 1])
+        with pc1:
+            new_nick = st.text_input("昵称", value=cur.get("nickname", nick))
+            new_role = st.radio("身份", ["画师","雇主","游客"], index=["画师","雇主","游客"].index(cur.get("role",role)), horizontal=True)
+            new_pw = st.text_input("改密码（留空不改）", type="password")
+        with pc2:
+            nav_file = st.file_uploader("换头像", type=["png","jpg","jpeg"], key="nav_av")
+            if nav_file:
+                st.markdown(f'<img src="{file_to_b64(nav_file)}" width="100" class="avatar-circle" style="{frame_style}">', unsafe_allow_html=True)
+        
+        if st.button("💾 保存所有修改", type="primary"):
+            updates = {"nickname": new_nick, "role": new_role}
+            if nav_file:
+                updates["avatar"] = file_to_b64(nav_file)
+                st.session_state["me"]["avatar"] = updates["avatar"]
+            if new_pw:
+                salt, h = hash_pw(new_pw, cur.get("password_salt"))
+                updates["password_salt"] = salt; updates["password_hash"] = h
+            if is_real_db:
+                db['users'].update_one({"username": uid}, {"$set": updates})
+            st.session_state["me"]["nickname"] = new_nick
+            st.session_state["me"]["role"] = new_role
+            st.success("✅ 已保存！"); st.rerun()
 
 st.markdown("---")
 
-# ══════════════ TABS ══════════════
-tabs = st.tabs(["🎨 画师展厅", "📝 约稿大厅", "🏆 热度榜", "💬 聊天室", "👤 我的"])
+# ══════════════ TABS（7个！） ══════════════
+tabs = st.tabs(["🎨 画师展厅", "📝 约稿大厅", "🏆 热度榜", "💬 聊天室", "💌 私聊", "🌐 全局留言", "👤 我的"])
 
 # ──────────── TAB1 画师展厅 ────────────
 with tabs[0]:
@@ -696,12 +822,72 @@ with tabs[3]:
         with ec[i]:
             if st.button(e, key=f"ex_{i}"): send_msg(e); st.rerun()
 
-# ──────────── TAB5 我的 ────────────
+# ──────────── TAB5 私聊 ────────────
 with tabs[4]:
+    st.markdown("### 💌 私聊中心")
+    st.caption("和朋友一对一私聊，所有消息保存在 MongoDB，永久可查")
+    
+    convs = list_conversations()
+    if not convs:
+        st.info("💭 还没有私聊记录。去「画师展厅」点画师头像，就能给他发私信啦~")
+    else:
+        st.markdown("#### 📂 我的对话")
+        for c in convs:
+            cc1, cc2, cc3 = st.columns([1, 8, 1])
+            with cc1: st.markdown(f'<img src="{c["avatar"]}" width="44" class="avatar-circle" style="{FRAME_STYLES["粉色爱心框"]}">', unsafe_allow_html=True)
+            with cc2:
+                st.markdown(f"**{c['nickname']}** <span style='color:gray;font-size:11px;'>{c.get('last_time','')}</span>", unsafe_allow_html=True)
+                st.caption(c.get('last_msg','')[:40])
+            with cc3:
+                if st.button("💬", key=f"open_{c['user_id']}"):
+                    st.session_state["dm_target"] = c["user_id"]
+                    st.rerun()
+    
+    st.markdown("---")
+    
+    sel_target = st.session_state.get("dm_target")
+    if sel_target:
+        st.markdown(f"#### 💬 正在和 **{sel_target}** 聊天")
+        msgs = get_dms(sel_target)
+        if not msgs: st.caption("还没有消息，打个招呼吧~")
+        for m in msgs:
+            is_me = m["from_id"] == uid
+            bubble_cls = "chat-me" if is_me else "chat-other"
+            al = "right" if is_me else "left"
+            st.markdown(f'<div style="display:flex;justify-content:{al};"><div class="chat-bubble {bubble_cls}">{m["text"]}</div></div>', unsafe_allow_html=True)
+        
+        with st.form(f"dm_form_{sel_target}", clear_on_submit=True):
+            dm1, dm2 = st.columns([5, 1])
+            with dm1: dm_text = st.text_input("给对方发消息...", label_visibility="collapsed")
+            with dm2:
+                if st.form_submit_button("📤"):
+                    send_dm(sel_target, dm_text); st.rerun()
+        
+        if st.button("❌ 关闭对话"):
+            st.session_state["dm_target"] = None; st.rerun()
+    else:
+        st.caption("↑ 点击上方对话开启聊天，或去搜索用户开始新对话")
+        if is_real_db:
+            all_users = list(db['users'].find({"username":{"$ne":uid}}, {"username":1,"nickname":1,"avatar":1}).limit(20))
+            st.markdown("#### 🔎 搜索用户发消息")
+            su = st.selectbox("选择一个用户开始聊天", [f"{u.get('nickname',u['username'])} (@{u['username']})" for u in all_users])
+            if st.button("💌 开始私聊", type="primary"):
+                chosen = su.split("@")[-1].rstrip(")")
+                st.session_state["dm_target"] = chosen; st.rerun()
+
+# ──────────── TAB6 全局留言墙 ────────────
+with tabs[5]:
+    st.markdown("### 🌐 绘梦次元留言墙")
+    st.caption("这里是所有人都能看到的公共留言板~ 互相打招呼吧！")
+    
+    render_messages("global_wall", "global")
+
+# ──────────── TAB7 我的 ────────────
+with tabs[6]:
     st.markdown("### 👤 我的工作台")
     col_av, col_info = st.columns([1, 3])
     with col_av:
-        st.markdown(f'<img src="{avatar}" width="140" style="border-radius:50%;border:4px solid #FF69B4;box-shadow:0 4px 12px rgba(255,105,180,0.3);">', unsafe_allow_html=True)
+        st.markdown(f'<img src="{avatar}" width="140" class="avatar-circle" style="{frame_style}">', unsafe_allow_html=True)
     with col_info:
         st.markdown(f"**{nick}** · @{uid} · 身份 **{role}**")
         st.code(f"数据库: {'云端✅' if is_real_db else '演示⚠️'}\nuser_id: {uid}\nrole: {role}\n登录时间: {now()}")
