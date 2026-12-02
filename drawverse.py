@@ -3,8 +3,6 @@ from pymongo import MongoClient
 import redis
 import os
 
-os.environ.setdefault("STREAMLIT_SERVER_PORT", os.environ.get("PORT", "8501"))
-
 st.set_page_config(page_title="绘梦次元", page_icon="🎨", layout="centered")
 
 hide_st_style = """
