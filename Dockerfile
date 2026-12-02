@@ -9,4 +9,4 @@ COPY drawverse.py .
 
 EXPOSE 8501
 
-CMD ["streamlit", "run", "drawverse.py", "--server.port", "$PORT", "--server.address", "0.0.0.0"]
+CMD streamlit run drawverse.py --server.port $PORT --server.address 0.0.0.0
