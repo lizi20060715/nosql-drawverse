@@ -283,6 +283,7 @@ def send_dm(to_user, text):
         "from_id": me["user_id"], "from_nick": me["nickname"],
         "from_avatar": me.get("avatar") or DEFAULT_AVATAR,
         "to_id": to_user, "text": text, "created_at": now(),
+        "read": False,
     }
     if is_real_db: db['dms'].insert_one(msg)
 
@@ -290,6 +291,16 @@ def get_dms(other_user):
     if is_real_db:
         return list(db['dms'].find({"key": dm_key(st.session_state["me"]["user_id"], other_user)}).sort("created_at", 1))
     return []
+
+def unread_dm_count():
+    if not is_real_db or not st.session_state.get("me"): return 0
+    me = st.session_state["me"]["user_id"]
+    return db['dms'].count_documents({"to_id": me, "read": False})
+
+def mark_dm_read(from_user):
+    if not is_real_db: return
+    me = st.session_state["me"]["user_id"]
+    db['dms'].update_many({"from_id": from_user, "to_id": me, "read": False}, {"$set": {"read": True}})
 
 def list_conversations():
     if not is_real_db: return []
@@ -300,13 +311,18 @@ def list_conversations():
         other = m["to_id"] if m["from_id"] == me else m["from_id"]
         if other not in seen:
             u = db['users'].find_one({"username": other}) or {}
+            is_unread = (m["to_id"] == me and not m.get("read", False))
             seen[other] = {
                 "user_id": other,
                 "nickname": u.get("nickname", other),
                 "avatar": u.get("avatar") or DEFAULT_AVATAR,
                 "last_msg": m["text"],
                 "last_time": m["created_at"],
+                "unread": 1 if is_unread else 0,
             }
+        else:
+            if m["to_id"] == me and not m.get("read", False):
+                seen[other]["unread"] += 1
     return list(seen.values())
 
 # ══════════════ LOGIN / REGISTER / RECOVER ══════════════
@@ -439,8 +455,13 @@ with user_col:
         if st.button("🚪 登出"):
             st.session_state["logged_in"] = False; st.session_state["me"] = None; st.rerun()
 with dm_col:
+    unread_n = unread_dm_count()
     convs = list_conversations()
-    if convs:
+    if unread_n > 0:
+        st.markdown(f"""<div style="background:#FF3366;color:white;padding:8px 14px;border-radius:12px;font-weight:bold;text-align:center;box-shadow:0 2px 8px rgba(255,51,102,0.4);animation:pulse 2s infinite;">🔔 <span style="font-size:20px;">{unread_n}</span> 条新私信!</div>
+        <style>@keyframes pulse{{0%,100%{{opacity:1;}}50%{{opacity:0.7;}}}}</style>""", unsafe_allow_html=True)
+        st.caption(f"共 {len(convs)} 个对话 · 去「💌 私聊」Tab 查看")
+    elif convs:
         st.metric("💌 私聊", len(convs))
 
 with st.expander("⚙️ 装扮中心 + 个人设置", expanded=False):
@@ -585,7 +606,9 @@ if target_uid and target_uid != uid:
         st.stop()
 
 # ══════════════ TABS（7个！） ══════════════
-tabs = st.tabs(["🎨 画师展厅", "📝 约稿大厅", "🏆 热度榜", "💬 聊天室", "💌 私聊", "🌐 全局留言", "👤 我的"])
+_unread = unread_dm_count()
+_dm_label = f"💌 私聊 ({_unread})" if _unread > 0 else "💌 私聊"
+tabs = st.tabs(["🎨 画师展厅", "📝 约稿大厅", "🏆 热度榜", "💬 聊天室", _dm_label, "🌐 全局留言", "👤 我的"])
 
 # ──────────── TAB1 画师展厅 ────────────
 with tabs[0]:
@@ -1011,10 +1034,11 @@ with tabs[4]:
             cc1, cc2, cc3 = st.columns([1, 8, 1])
             with cc1: clickable_avatar(conv["avatar"], conv["user_id"], size=44, label=f"👤 {conv['nickname']}主页", key_tag=f"dm_{conv['user_id']}")
             with cc2:
-                st.markdown(f"**{conv['nickname']}** <span style='color:gray;font-size:11px;'>{conv.get('last_time','')}</span>", unsafe_allow_html=True)
+                u_badge = f' <span style="background:#FF3366;color:white;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:bold;">{conv["unread"]}</span>' if conv.get("unread",0) > 0 else ""
+                st.markdown(f"**{conv['nickname']}**{u_badge} <span style='color:gray;font-size:11px;'>{conv.get('last_time','')}</span>", unsafe_allow_html=True)
                 st.caption(conv.get('last_msg','')[:40])
             with cc3:
-                if st.button("💬", key=f"open_{conv['user_id']}"):
+                if st.button("💬 开聊", key=f"open_{conv['user_id']}"):
                     st.session_state["dm_target"] = conv["user_id"]
                     st.rerun()
     
@@ -1022,6 +1046,7 @@ with tabs[4]:
     
     sel_target = st.session_state.get("dm_target")
     if sel_target:
+        mark_dm_read(sel_target)
         st.markdown(f"#### 💬 正在和 **{sel_target}** 聊天")
         msgs = get_dms(sel_target)
         if not msgs: st.caption("还没有消息，打个招呼吧~")
