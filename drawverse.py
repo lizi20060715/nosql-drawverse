@@ -77,6 +77,7 @@ if "logged_in" not in st.session_state: st.session_state["logged_in"] = False
 if "me" not in st.session_state: st.session_state["me"] = None
 if "view_artist_id" not in st.session_state: st.session_state["view_artist_id"] = None
 if "view_commission_id" not in st.session_state: st.session_state["view_commission_id"] = None
+if "view_user_id" not in st.session_state: st.session_state["view_user_id"] = None
 if "theme" not in st.session_state: st.session_state["theme"] = "🌸 樱花粉"
 if "avatar_frame" not in st.session_state: st.session_state["avatar_frame"] = "粉色爱心框"
 if "custom_bg" not in st.session_state: st.session_state["custom_bg"] = None
@@ -194,6 +195,10 @@ def render_messages(target_type, target_id):
             with left:
                 av = m.get("from_avatar") or DEFAULT_AVATAR
                 st.markdown(f'<img src="{av}" width="36" style="border-radius:50%;border:1px solid #FFB6C1;">', unsafe_allow_html=True)
+                fu = m.get("from_user_id", "anon")
+                if fu != "anon" and st.session_state.get("logged_in"):
+                    if st.button("👤", key=f"msg_av_{m.get('_id',abs(hash(str(m.get('text',''))))%100000)}", help="查看主页"):
+                        st.session_state["view_user_id"] = fu; st.rerun()
             with right:
                 rc = {"画师":"#FF69B4","雇主":"#2b5cff","游客":"#888"}.get(m.get("from_role",""),"#888")
                 st.markdown(f"**{m.get('from_nickname','')}** <span class='role-chip' style='background:{rc};color:white;font-size:10px;'>{m.get('from_role','')}</span> <span style='color:gray;font-size:11px;'>{m.get('created_at','')}</span>", unsafe_allow_html=True)
@@ -433,6 +438,72 @@ with st.expander("⚙️ 装扮中心 + 个人设置", expanded=False):
 
 st.markdown("---")
 
+# ── 可点击头像（在已登录视图作用域，能访问 frame_style） ──
+def clickable_avatar(av_src, user_id, size=44, label="👤", key_tag="av"):
+    av = av_src or DEFAULT_AVATAR
+    with st.container():
+        st.markdown(f'<img src="{av}" width="{size}" class="avatar-circle" style="{frame_style}cursor:pointer;display:block;margin:0 auto;">', unsafe_allow_html=True)
+        if st.button(label, key=f"{key_tag}_{user_id}", help=f"查看 @{user_id} 的主页", use_container_width=True):
+            st.session_state["view_user_id"] = user_id; st.rerun()
+
+# ── 用户主页拦截（点任何头像先显示这个） ──
+target_uid = st.session_state.get("view_user_id")
+if target_uid and target_uid != uid:
+    user_doc = db['users'].find_one({"username": target_uid}) if is_real_db else None
+    art_doc = db['artists'].find_one({"user_id": target_uid}) if is_real_db else None
+    if user_doc or art_doc:
+        st.markdown("---")
+        bk_col, hd_col = st.columns([1, 8])
+        with bk_col:
+            if st.button("⬅️ 返回全部", key="bk_user_profile"):
+                st.session_state["view_user_id"] = None; st.rerun()
+        with hd_col:
+            st.markdown(f"## 🌟 @{target_uid} 的主页")
+        
+        real = user_doc or {}
+        av = real.get("avatar") or (art_doc or {}).get("avatar") or DEFAULT_AVATAR
+        nick = real.get("nickname") or (art_doc or {}).get("name") or target_uid
+        role = real.get("role", "")
+        
+        top_av, top_info = st.columns([1, 4])
+        with top_av:
+            st.markdown(f'<img src="{av}" width="160" class="avatar-circle" style="{frame_style}">', unsafe_allow_html=True)
+            rc = {"画师":"#FF69B4","雇主":"#2b5cff","游客":"#888"}.get(role,"#888")
+            st.markdown(f"<span class='role-chip' style='background:{rc};color:white;'>{role}</span>", unsafe_allow_html=True)
+        with top_info:
+            st.markdown(f"### **{nick}** · @{target_uid}")
+            if art_doc and art_doc.get("intro"):
+                st.markdown(f"📝 {art_doc['intro']}")
+            if art_doc:
+                tags_str = " / ".join(art_doc.get("tags", []))
+                if tags_str: st.markdown(f"🎨 **擅长**：{tags_str}")
+                biz_chips = "".join([f'<span class="biz-chip">{b}</span>' for b in art_doc.get("business", [])])
+                if biz_chips: st.markdown(f"📦 {biz_chips}", unsafe_allow_html=True)
+            
+            m1, m2, m3 = st.columns(3)
+            works = [p for p in (art_doc or {}).get("portfolio", []) if p.get("src")]
+            m1.metric("🖼️ 作品", len(works))
+            m2.metric("👍 总点赞", sum(p.get("likes",0) for p in works))
+            if is_real_db:
+                cm = db['commissions'].count_documents({"employer_id": target_uid})
+                am = db['commissions'].count_documents({"artist_id": target_uid})
+                m3.metric("📋 约稿相关", cm + am)
+            else: m3.metric("📋 约稿相关", 0)
+        
+        if works:
+            st.markdown("---")
+            st.markdown("#### 🖼️ 作品墙")
+            wc = st.columns(min(4, len(works)))
+            for idx, p in enumerate(works):
+                with wc[idx % len(wc)]:
+                    st.markdown(f'<img src="{p["src"]}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;box-shadow:0 2px 6px rgba(0,0,0,0.1);">', unsafe_allow_html=True)
+                    st.caption(f"👍 {p.get('likes',0)} · {p.get('name','')}")
+        
+        st.markdown("---")
+        st.markdown("#### 💬 给 TA 留个言吧")
+        render_messages("user", target_uid)
+        st.stop()
+
 # ══════════════ TABS（7个！） ══════════════
 tabs = st.tabs(["🎨 画师展厅", "📝 约稿大厅", "🏆 热度榜", "💬 聊天室", "💌 私聊", "🌐 全局留言", "👤 我的"])
 
@@ -486,14 +557,23 @@ with tabs[0]:
                     col1, col2 = st.columns([1, 1])
                     with col1:
                         if st.button(f"✅ 确认上传 {len(new_works)} 张作品", type="primary", key="confirm_upload"):
+                            if not is_real_db: st.error("数据库没连上，无法上传"); st.stop()
+                            if not me_art_doc:
+                                new_doc = {
+                                    "_id": f"A_{uid}", "name": nick, "user_id": uid,
+                                    "nickname": nick, "tags": ["赛璐璐"], "intro": "（未填写简介）",
+                                    "business": [], "avatar": avatar, "portfolio": [],
+                                    "joined_at": now(),
+                                }
+                                db['artists'].insert_one(new_doc)
+                                me_art_doc = new_doc
                             added = 0
                             for f in new_works:
                                 try:
                                     src = file_to_b64(f)
                                     if src:
                                         work_item = {"name": f.name, "likes": 0, "src": src, "uploaded_at": now()}
-                                        if is_real_db and me_art_doc:
-                                            db['artists'].update_one({"_id": me_art_doc["_id"]}, {"$push": {"portfolio": work_item}})
+                                        db['artists'].update_one({"_id": me_art_doc["_id"]}, {"$push": {"portfolio": work_item}})
                                         added += 1
                                 except Exception as e:
                                     st.error(f"上传 {f.name} 失败: {e}")
@@ -608,9 +688,7 @@ with tabs[0]:
         with st.container():
             left, right = st.columns([1, 3])
             with left:
-                st.markdown(f'<a href="#" style="text-decoration:none;" title="点击查看主页"><img src="{av}" width="120" style="border-radius:50%;border:3px solid #FF69B4;cursor:pointer;"></a>', unsafe_allow_html=True)
-                if st.button(f"👤 {art.get('name','')} 的主页", key=f"view_{aid}"):
-                    st.session_state["view_artist_id"] = aid; st.rerun()
+                clickable_avatar(av, art.get("user_id",""), size=120, label=f"👤 {art.get('name','')}", key_tag=f"artlist_{aid}")
                 st.caption(f"👍 {likes} · 📅 {art.get('joined_at','-')}")
             with right:
                 st.markdown(f"**{' / '.join(art.get('tags',[]))}**")
@@ -832,15 +910,15 @@ with tabs[4]:
         st.info("💭 还没有私聊记录。去「画师展厅」点画师头像，就能给他发私信啦~")
     else:
         st.markdown("#### 📂 我的对话")
-        for c in convs:
+        for conv in convs:
             cc1, cc2, cc3 = st.columns([1, 8, 1])
-            with cc1: st.markdown(f'<img src="{c["avatar"]}" width="44" class="avatar-circle" style="{FRAME_STYLES["粉色爱心框"]}">', unsafe_allow_html=True)
+            with cc1: clickable_avatar(conv["avatar"], conv["user_id"], size=44, label="👤", key_tag=f"dm_{conv['user_id']}")
             with cc2:
-                st.markdown(f"**{c['nickname']}** <span style='color:gray;font-size:11px;'>{c.get('last_time','')}</span>", unsafe_allow_html=True)
-                st.caption(c.get('last_msg','')[:40])
+                st.markdown(f"**{conv['nickname']}** <span style='color:gray;font-size:11px;'>{conv.get('last_time','')}</span>", unsafe_allow_html=True)
+                st.caption(conv.get('last_msg','')[:40])
             with cc3:
-                if st.button("💬", key=f"open_{c['user_id']}"):
-                    st.session_state["dm_target"] = c["user_id"]
+                if st.button("💬", key=f"open_{conv['user_id']}"):
+                    st.session_state["dm_target"] = conv["user_id"]
                     st.rerun()
     
     st.markdown("---")
