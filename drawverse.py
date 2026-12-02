@@ -350,6 +350,9 @@ if not st.session_state["logged_in"]:
                     "role": user.get("role", "游客"),
                     "avatar": user.get("avatar") or DEFAULT_AVATAR,
                 }
+                st.session_state["theme"] = user.get("theme", "🌸 樱花粉")
+                st.session_state["avatar_frame"] = user.get("avatar_frame", "粉色爱心框")
+                st.session_state["custom_bg"] = user.get("custom_bg", None)
                 st.success(f"✅ 欢迎回来 {user.get('nickname','')}！")
                 st.rerun()
     
@@ -444,31 +447,39 @@ with st.expander("⚙️ 装扮中心 + 个人设置", expanded=False):
     tab_skin, tab_prof = st.tabs(["🎨 主题装扮", "👤 资料/密码"])
     
     with tab_skin:
-        st.markdown("#### 🎀 选择主题配色（即时生效）")
+        st.markdown("#### 🎀 选择主题配色（即时生效，自动保存）")
         tc = st.columns(len(THEMES))
         for i, (tk, tv) in enumerate(THEMES.items()):
             with tc[i % len(tc)]:
                 if st.button(tk, key=f"th_{tk}", use_container_width=True,
                            type=("primary" if tk == cur_theme else "secondary")):
-                    st.session_state["theme"] = tk; st.rerun()
+                    st.session_state["theme"] = tk
+                    if is_real_db: db['users'].update_one({"username": uid}, {"$set": {"theme": tk}})
+                    st.rerun()
         
-        st.markdown("#### 💍 头像边框装饰")
+        st.markdown("#### 💍 头像边框装饰（自动保存）")
         fc = st.columns(len(FRAME_STYLES))
         for i, (fk, fv) in enumerate(FRAME_STYLES.items()):
             with fc[i % len(fc)]:
                 if st.button(f"✨ {fk}", key=f"fr_{fk}", use_container_width=True,
                            type=("primary" if fk == cur_frame else "secondary")):
-                    st.session_state["avatar_frame"] = fk; st.rerun()
+                    st.session_state["avatar_frame"] = fk
+                    if is_real_db: db['users'].update_one({"username": uid}, {"$set": {"avatar_frame": fk}})
+                    st.rerun()
         
-        st.markdown("#### 🌄 自定义背景图（可选）")
+        st.markdown("#### 🌄 自定义背景图（可选，自动保存）")
         bg_file = st.file_uploader("上传一张图片作为全站背景", type=["png","jpg","jpeg","webp"], key="bg_upload")
         if bg_file:
             b64bg = base64.b64encode(bg_file.read()).decode()
             bg_style = f"url('data:image/jpeg;base64,{b64bg}') center/cover fixed"
             if st.button("✅ 应用这张背景", type="primary"):
-                st.session_state["custom_bg"] = bg_style; st.rerun()
-        elif st.button("🗑️ 恢复默认渐变背景"):
-            st.session_state["custom_bg"] = None; st.rerun()
+                st.session_state["custom_bg"] = bg_style
+                if is_real_db: db['users'].update_one({"username": uid}, {"$set": {"custom_bg": bg_style}})
+                st.rerun()
+        if st.button("🗑️ 恢复默认渐变背景"):
+            st.session_state["custom_bg"] = None
+            if is_real_db: db['users'].update_one({"username": uid}, {"$unset": {"custom_bg": True}})
+            st.rerun()
     
     with tab_prof:
         cur = db['users'].find_one({"username": uid}) if is_real_db else {}
@@ -499,7 +510,7 @@ with st.expander("⚙️ 装扮中心 + 个人设置", expanded=False):
 st.markdown("---")
 
 # ── 可点击头像（在已登录视图作用域，能访问 frame_style） ──
-def clickable_avatar(av_src, user_id, size=44, label="👤", key_tag="av"):
+def clickable_avatar(av_src, user_id, size=44, label="👤主页", key_tag="av"):
     av = av_src or DEFAULT_AVATAR
     with st.container():
         st.markdown(f'<img src="{av}" width="{size}" class="avatar-circle" style="{frame_style}cursor:pointer;display:block;margin:0 auto;">', unsafe_allow_html=True)
@@ -562,6 +573,15 @@ if target_uid and target_uid != uid:
         st.markdown("---")
         st.markdown("#### 💬 给 TA 留个言吧")
         render_messages("user", target_uid)
+        
+        st.markdown("---")
+        st.markdown("#### 💌 直接私聊 TA")
+        dm_c1, dm_c2 = st.columns([1, 5])
+        with dm_c1:
+            if st.button(f"💬 开始和 {target_uid} 聊天", type="primary", key=f"dm_from_profile_{target_uid}"):
+                st.session_state["dm_target"] = target_uid
+                st.session_state["view_user_id"] = None
+                st.rerun()
         st.stop()
 
 # ══════════════ TABS（7个！） ══════════════
@@ -754,7 +774,7 @@ with tabs[0]:
         with st.container():
             left, right = st.columns([1, 3])
             with left:
-                clickable_avatar(av, art.get("user_id",""), size=120, label=f"👤 {art.get('name','')}", key_tag=f"artlist_{aid}")
+                clickable_avatar(av, art.get("user_id",""), size=120, label=f"🎨 查看 {art.get('name','')} 主页", key_tag=f"artlist_{aid}")
                 st.caption(f"👍 {likes} · 📅 {art.get('joined_at','-')}")
             with right:
                 st.markdown(f"**{' / '.join(art.get('tags',[]))}**")
@@ -989,7 +1009,7 @@ with tabs[4]:
         st.markdown("#### 📂 我的对话")
         for conv in convs:
             cc1, cc2, cc3 = st.columns([1, 8, 1])
-            with cc1: clickable_avatar(conv["avatar"], conv["user_id"], size=44, label="👤", key_tag=f"dm_{conv['user_id']}")
+            with cc1: clickable_avatar(conv["avatar"], conv["user_id"], size=44, label=f"👤 {conv['nickname']}主页", key_tag=f"dm_{conv['user_id']}")
             with cc2:
                 st.markdown(f"**{conv['nickname']}** <span style='color:gray;font-size:11px;'>{conv.get('last_time','')}</span>", unsafe_allow_html=True)
                 st.caption(conv.get('last_msg','')[:40])
